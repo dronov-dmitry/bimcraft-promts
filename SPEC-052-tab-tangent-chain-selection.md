@@ -1,6 +1,6 @@
 # SPEC-052. Tab: selecting a tangent chain of lines (shared ends, contours and guides)
 
-Status: **implemented, stage 1** (plans, sections/elevations, sketches, the family editor in 2D); the project's 3D view is stage 2
+Status: **implemented** (plans, sections/elevations, sketches, the family editor in 2D and 3D, the project's 3D view, 3D sketch)
 Date: 2026-12-03, updated 2026-12-06
 Project: BIMCraft (Rust, `crates/core`, `crates/ui-egui`, egui 0.36)
 Implementation: branch `tz-052`, PR [#735](https://github.com/IPedrax/BIMCraft/pull/735)
@@ -14,9 +14,9 @@ Task type: UX selection, extending Tab in plans, sections, sketches, the family 
 
 1. Tab **highlights the whole chain** but does not change the selection; choosing is a click or Enter. Pressing Tab again cycles the next candidates.
 2. A connection is a **shared end**, including the corners of contours; strict smoothness (G1) applies only when choosing a continuation at a branch.
-3. The scope is **every linear element**: detail lines, sketch lines and contours, reference lines and reference planes, grid lines, axial walls and runs. A chain never mixes categories (a detail line does not join a wall, and so on).
+3. The scope is **every linear element**: detail lines, sketch lines and contours, reference lines and reference planes, grid lines, axial walls and runs. A chain never mixes categories (a detail line does not join a wall, and so on). A `RefPlane` chain is offered when a line is also under the pointer; with planes alone the existing `planes_under` cycling remains.
 
-> **State on 2026-12-06.** Stage 1 is implemented and published in the PR: the pure core in `crates/core/src/chain.rs`; `Tab` in plans, sections/elevations (detail lines), sketches and family plans/elevations; click/Enter, Ctrl/Shift, `Esc`, the status line and truncation at `CHAIN_MAX`. The full mapping to the requirements, the differences and the limitations are in §11. The main limitation: chains are not offered in the **project's** 3D view (stage 2 per §9.7/§10.6); in the family's 3D view reference lines are not selectable there yet, so no candidate is offered.
+> **State on 2026-12-06.** Implemented and published in the PR: the pure core in `crates/core/src/chain.rs`; `Tab` in plans, sections/elevations (detail lines, walls and runs), sketches, family plans/elevations and 3D, the project's 3D view and the 3D sketch; click/Enter, Ctrl/Shift, `Esc`, a right click, the status line and truncation at `CHAIN_MAX`. The full mapping to the requirements, the differences and the limitations are in §11. The only remaining limitation is a `RefPlane` chain when only planes are under the pointer (the old `planes_under` cycling is kept, as F8 allows).
 
 ## 0. General working rules
 
@@ -76,7 +76,7 @@ Task type: UX selection, extending Tab in plans, sections, sketches, the family 
 
 1. The cursor over a line: one line is highlighted, as now.
 2. The first Tab press: if the line belongs to a chain of two or more lines, **the whole chain** is highlighted; if the chain is only the line itself, the highlight does not change.
-3. Further Tab and Shift+Tab presses cycle the candidates: the nearest line's chain, the nearest single line, the next line's chain, its single line, and so on, round.
+3. Further Tab and Shift+Tab presses cycle the candidates: the nearest line's chain, the nearest single line, the next line's chain, its single line, and so on, round. If the nearest element is not a line (a door, a window, a group), Tab steps to the next element beneath it and the hovered one closes the cycle, as in ТЗ-017 §1.3.
 4. A click or Enter selects **all** highlighted lines as one set; Ctrl adds, Shift removes.
 5. Esc removes the highlight and resets the cycle without changing the selection.
 6. A chain is built from shared ends; the corners of a contour continue it. At a node of three or more lines the chain follows the smoothest continuation (tangency), it does not branch.
@@ -237,7 +237,7 @@ A chain is built only from lines of **one context and one category**. A detail l
 | Project plan/section/3D | `Element::Beam`, `Pipe`, `Duct`, `Conduit`, `CableTray`, `RoomSeparator` | `Id` | the axis/linear geometry of the run or separator |
 | Sketch | `SketchLine` in `Sketch.lines` | `usize` index | `l.curve`; only the current sketch's lines |
 | Family editor | `RefLine` | `Guid` | `start`/`end` in 3D |
-| Family editor | `RefPlane` (trace) | `Guid` | the trace in the current view's plane |
+| Family editor | `RefPlane` (trace) | `Guid` | the trace in the current view's plane (chain with a line under the pointer) |
 | Family editor, form sketch | `SketchLine` | `usize` index | `l.curve` in the form sketch |
 | Family editor, 3D | `RefLine` | `Guid` | `start`/`end` in 3D |
 | Project 3D | walls, grid lines, runs, separators | `Id` | axis geometry |
@@ -279,6 +279,7 @@ Requirements:
    - if `seed`'s chain contains 2+ lines and that chain has not appeared yet: `Chain { seed, members }`;
    - then `Single { line: seed }`;
    - then the next line in `under` and its chain/single line;
+   - if the nearest element is not a line, the other lines offer their single candidate first and their chain after it (see item 11);
    - chains are deduplicated by their members; single lines by key.
 4. The first Tab press after hovering:
    - if the nearest line's chain contains 2+ lines, highlight the **chain** (candidate 0);
@@ -294,6 +295,7 @@ Requirements:
 8. If the cursor moves **within the same chain** (from one line of the chain to another), the cycle is not reset: the chain stays highlighted.
 9. If there are no candidates, Tab is not captured: the ordinary egui/field behaviour applies.
 10. The list is limited to 64 candidates; with more, the nearest are taken and the rest do not take part.
+11. If the nearest element under the cursor is not a line (a door, a window, a group, a dimension and so on), Tab steps to the next element beneath it as before, and the hovered one closes the cycle. The chains of the lines beneath follow their single candidates, so Tab cycles both the chains and the elements underneath (ТЗ-017). The first element is never reordered: a plain click takes it.
 
 Tab priorities (top to bottom; the first matching one takes the key):
 
@@ -316,7 +318,7 @@ Important: the existing `c.cycle` in `Canvas` indexes `under`; it must not be re
 - If a line is already selected, the chain highlight must not visually "get lost": selected lines stay in the selection colour and the highlight adds the candidates.
 - The status line for a chain: `Chain: 4 lines` (the string through `msg!`; translations are updated). For one line, the existing status.
 - A hint on first hovering a place with a chain: `Tab: select the chain, Shift+Tab: previous`.
-- In sketches and the family editor the same rules apply; in the family editor several `Picked::Line`/`Picked::Plane` are highlighted at once.
+- In sketches and the family editor the same rules apply; in the family editor several `Picked::Line`s are highlighted at once, and `Picked::Plane`s are chained when a line is also under the pointer (the existing `planes_under` cycling otherwise).
 - A screen reader receives the candidate's name and the number of lines through the existing `WidgetInfo`/status; no separate accessibility tree is introduced.
 
 ### 3.6. F6. Selection
@@ -352,7 +354,7 @@ Important: the existing `c.cycle` in `Canvas` indexes `under`; it must not be re
 ### 3.8. F8. Family editor and guides
 
 - `RefLine` (reference line): a chain by 3D ends and 3D tangents; only lines that really coincide in 3D within the tolerance are joined.
-- `RefPlane` (reference plane): in a 2D view, a chain by the traces in the current view's plane; two planes whose traces coincide in plan but stand at different heights must not be considered joined in the 3D view. In a 2D view this is visually one line: treating them as joined by the trace is acceptable, but only in that view.
+- `RefPlane` (reference plane): in a 2D view, a chain by the traces in the current view's plane when a line is also under the pointer; two planes whose traces coincide in plan but stand at different heights must not be considered joined in the 3D view. In a 2D view this is visually one line: treating them as joined by the trace is acceptable, but only in that view. With planes alone the existing `planes_under` cycling is kept.
 - Form sketch lines (`SketchLine`): per F7.
 - Selecting several `Picked`s is supported by `Selection`; the contextual tab `Modify | Multi-Select` and Properties `Multi-Select (N)` already exist.
 - The existing Tab over `planes_under` (several planes on one another) is kept:
@@ -373,6 +375,8 @@ Important: the existing `c.cycle` in `Canvas` indexes `under`; it must not be re
 
 ### 3.10. F10. Performance
 
+**The candidate list is kept in `Canvas.chain_candidates` and rebuilt only when the cycle resets; the end index is built on the first Tab of the cycle.**
+
 - The end index is built over the visible set of lines, not the whole model; it is cached.
 - The cache is reset when the model, view, level, sketch, family, visibility filter or the `under` set changes.
 - The chain is built through the index; every Tab must not be `O(n²)` and must not rebuild the whole scene.
@@ -383,12 +387,12 @@ Important: the existing `c.cycle` in `Canvas` indexes `under`; it must not be re
 ### 3.11. F11. i18n, status, documentation, accessibility
 
 - New strings only through `msg!`/`t()`; `cargo i18n update`, update `translations/ui/bimcraft-ui.pot`.
-- Status: the number of lines in the chain and, if possible, the category/type (`Chain: 4 lines (Detail Lines)`).
+- Status: the number of lines in the chain (`Chain: 4 lines`); for a single candidate, its category and `id` (`Wall 100019`). The element's type is not shown in stage 1.
 - Hint: `Tab: select the chain, Shift+Tab: previous`.
 - On truncation, a separate string.
 - Documentation: `docs/areas/desktop.md`, `docs/areas/views-and-graphics.md`: the Tab and chain behaviour; `README.md`'s keys section if needed.
 - Accessibility: do not break egui focus; do not capture Tab in input fields; the status is announced by the existing means.
-- Context menu: a right click on a highlighted chain first selects it (as an ordinary selection), then shows the menu; no separate chain menu is introduced.
+- Context menu: a right click on a highlighted chain selects it first, then opens the ordinary menu; there is no separate chain menu.
 
 ## 4. Behaviour by scenario (acceptance)
 
@@ -478,7 +482,7 @@ Expectation: Tab in 3D highlights both; a click selects both. If 3D selection do
 ### S17. A large sketch
 
 Given: 10,000 lines, a chain of 200.
-Expectation: the first Tab does not hang; later Tabs come from the cache; the chain is not truncated; at 1,000 lines it is `Chain truncated at 512 lines`.
+Expectation: the first Tab does not hang; later Tabs use the kept candidate list; the chain is not truncated; at 1,000 lines it is `Chain truncated at 512 lines`.
 
 ### S18. Selecting one line without Tab
 
@@ -515,11 +519,11 @@ Expectation: one line is selected, as before; a Tab afterwards can extend to the
 | `crates/ui-egui/src/canvas.rs` | `Canvas.chain_candidates/chain_index/chain_active/chain_view`, `chain_members/chain_seed/chain_clear/chain_start/chain_advance/chain_track/chain_truncated`; Tab/Shift+Tab in `Modify`, highlight, click, `Enter`, `Esc`, status. |
 | `crates/ui-egui/src/section.rs` | The chain of detail lines of the current section/elevation; Tab, highlight through `hover_lit`, click, `Enter`, `Esc`. |
 | `crates/ui-egui/src/sketch.rs` | `lines_at`, `chain_lines`, `chain_*`, `chain_click`/`chain_enter`; `paint` takes the chain highlight; `picked` does not change before a click. |
-| `crates/ui-egui/src/sketch3d.rs` | The `paint` call is updated for the new highlight parameter; the chain in a 3D sketch is stage 2. |
+| `crates/ui-egui/src/sketch3d.rs` | `paint` takes the chain highlight; `chain_tab`/`chain_track`/`chain_click` cycle and select the 3D sketch's lines. |
 | `crates/ui-egui/src/editor/views.rs` | `chain_candidates/chain_index/chain_active/chain_view`, `chain_members/chain_clear`; the `RefLine` chain by 3D ends, `PRESELECT`, a line's priority over planes, the old `planes_under` cycling. |
 | `crates/ui-egui/src/editor/select_box.rs` | `Selection` is structurally unchanged; `select_only`/`click_select` clear the highlight; a set of `Picked::Line`s is selected through `apply`. |
-| `crates/ui-egui/src/editor/lit3d.rs` | Unchanged: the family's 3D selection does not support reference lines, so no candidate is offered there. |
-| `crates/ui-egui/src/orbit.rs` | Unchanged: chains in the project's 3D view are stage 2. |
+| `crates/ui-egui/src/editor/lit3d.rs` | The `RefLine` chain is highlighted in the family's 3D view; selection goes through `Selection`. |
+| `crates/ui-egui/src/orbit.rs` | 3D chains of walls, grid lines, runs and separators by projected axes; Tab/Shift+Tab, highlight, click, Enter, Esc and a right click. |
 | `crates/ui-egui/src/lib.rs` | `Enter` selects the plan/sketch/family chain; `Esc` clears it; the Tab priorities in fields, dimensions, faces, curtain walls and framing are preserved. |
 | `crates/ui-egui/src/chain.rs` / status | `Chain: {n} lines`, `Chain truncated at {n} lines`, `Tab: select the chain, Shift+Tab: previous`; multi-select is the existing one. |
 | `crates/ui-egui/src/tests/chain.rs` (new) | UI tests: plan, click, Esc, the pointer leaving, a single line, walls, categories, a sketch, family reference lines. |
@@ -572,7 +576,7 @@ UI tests:
 - The chain highlight changes neither the selection, Properties nor Undo; the status shows the number of lines.
 - Tab in text fields and dialogs is not captured; the existing Tab branches (wall faces, dimensions, curtain walls, framing, stairs) are not broken.
 - Hidden, linked and unselectable lines do not enter the chain; locked ones follow the ordinary rules.
-- The chain works for detail lines, sketch lines/contours, reference lines and reference planes, walls/grid lines/runs; in 3D, in the supported part.
+- The chain works for detail lines, sketch lines/contours, reference lines and planes (with a line under the pointer), walls/grid lines/runs, the project's and family's 3D views and the 3D sketch.
 - `cargo check`, `cargo clippy` (without `--all-targets`), `cargo fmt --check`, `cargo i18n check` pass; tests are for CI/the user.
 - Documentation and translations are updated.
 
@@ -584,7 +588,7 @@ UI tests:
 4. **Walls and faces.** A wall chain follows the axes; a chain of faces/edges is a separate task. While drawing, the existing face cycling has priority.
 5. **Groups.** If a line is in a group, a chain may conflict with group selection. First stage: groups are not broken, lines in groups are only single candidates; otherwise a separate decision.
 6. **Imported geometry.** Gaps larger than 1 mm are not healed; a tolerance setting would be an extension if needed.
-7. **3D.** Full parity in 3D may be expensive; stage 1 is 2D, stage 2 is 3D, with no regression.
+7. **3D.** Full parity in 3D may be expensive; the 2D behaviour must not regress.
 8. **Performance.** An end index and a cache are required; on large sketches check that the first Tab does not rebuild the scene.
 9. **Multi-select.** Check that Properties, the contextual tab, Delete and Undo work correctly with a set of lines, not one.
 10. **Compatibility with ТЗ-017.** ТЗ-017 describes cycling individual elements; this spec adds a chain candidate. Do not duplicate candidate collection when implementing: extend the existing one while keeping the order and the specialised branches.
@@ -594,20 +598,21 @@ UI tests:
 1. **Core.** `chain.rs`: `ChainEnds`, `tangent_chain`, tests 1–11. No UI.
 2. **Plan/section: detail lines.** The `Element::DetailLine` adapter, the category filter (test 12), `TabCycle`, the chain highlight, click/Enter, Ctrl/Shift, status, Esc. Tests 12–15, 18–25.
 3. **Sketch and contours.** `SketchLine`, `picked` as a set, every `Of::*`, `Walls' Outline`, test 16.
-4. **Family editor and guides.** `RefLine`, `RefPlane`, `Selection`, priority with `planes_under`, test 17.
+4. **Family editor and guides.** `RefLine`, `Selection`, priority with `planes_under`, test 17; a `RefPlane` chain with a line under the pointer.
 5. **Walls, grid lines, runs.** Axis chains, priority with `face_cycle`, test 28.
-6. **3D.** `sketch3d`, `orbit`, family 3D; test 27 or a stated limitation.
+6. **3D.** `sketch3d`, `orbit`, family 3D; test 27.
 7. **Documentation, i18n, final checks.** `docs/areas/*`, `translations/*`, `cargo i18n update`, `cargo check`, `cargo clippy`, `cargo fmt --check`.
 
 ## 11. Implementation state on 2026-12-06
 
-### 11.1. What stage 1 includes
+### 11.1. What was done
 
 - **Core.** `crates/core/src/chain.rs`: `ChainPoint`, `ChainEnds<P = P2>`, `ChainLine<K, P = P2>`, `Chain<K>`, `tangent_chain` (2D) and `tangent_chain3d` (3D points). The end index uses a cell-keyed `BTreeMap`, `closed`, `truncated`, deduplication of coincident lines, and a deterministic choice on a tie by key. Unit tests 1–11 from §7 are added.
-- **Plan.** `Tab` in `Modify` builds candidates: the nearest line's chain, then the line alone, then the next line and its chain. The chain works for `DetailLine`, `Grid`, `RefPlane` (its trace in plan), `Wall` (the axis, arcs included), `Beam`, `Pipe`, `Duct`, `Conduit`, `CableTray`, `RoomSeparator`. Categories are not mixed; only elements actually drawn in the view are considered (visibility/hidden categories), and linked elements do not take part.
-- **Section/elevation.** The chain of detail lines of the current view: `Tab`, highlight, click, `Enter`, `Esc`, status.
+- **Plan.** `Tab` in `Modify` builds candidates: the nearest line's chain, then the line alone, then the next line and its chain; non-linear elements underneath (a door, a window, a group, a dimension) remain candidates too and are cycled together with the chains. The chain works for `DetailLine`, `Grid`, `RefPlane` (its trace in plan), `Wall` (the axis, arcs included), `Beam`, `Pipe`, `Duct`, `Conduit`, `CableTray`, `RoomSeparator`. Categories are not mixed; only elements actually drawn in the view are considered (visibility/hidden categories), and linked elements do not take part.
+- **Section/elevation.** The chain of detail lines, walls and runs of the current view (their axes through the section camera): `Tab`, highlight, click, `Enter`, `Esc`, status.
 - **Sketch.** `Tab` cycles the sketch's lines and highlights a contour whole (a rectangle, an L-shape, a closed contour); `picked` does not change before a click/`Enter`; click/`Enter` select the set, Ctrl adds, Shift removes.
-- **Family editor (plan/elevation).** A chain of reference lines (`RefLine`) is built from their real 3D ends, so lines that coincide only in projection do not join. The highlight is `PRESELECT`; the selection goes through `Selection::apply` (`Multi-Select`). The old cycling of reference planes lying on one another is preserved.
+- **Family editor (plan/elevation/3D).** A chain of reference lines (`RefLine`) is built from their real 3D ends, so lines that coincide only in projection do not join. The highlight is `PRESELECT`; the selection goes through `Selection::apply` (`Multi-Select`). In 2D, `RefPlane` traces join the candidates when a line is under the pointer; the old cycling of reference planes lying on one another is preserved.
+- **3D.** Project: walls, grid lines, runs and separators by their axes projected on screen. Family: a `RefLine` chain. 3D sketch: a chain of sketch lines. Tab/Shift+Tab, highlight, click, Enter, Esc and a right click work as in a plan.
 - **Selection and state.** Click/`Enter` select all lines of the candidate; Ctrl/Shift work as in ordinary multi-select; `Esc` and the pointer leaving remove the highlight without changing `selection`/`picked`/Undo. Status: `Chain: N lines`, on truncation `Chain truncated at 512 lines`, with the hint `Tab: select the chain, Shift+Tab: previous`.
 - **i18n and documentation.** The strings were added with `cargo i18n update`; `translations/ui/bimcraft-ui.pot` and `*.po`, `docs/areas/desktop.md`, `docs/areas/views-and-graphics.md` and the module maps are updated.
 
@@ -615,17 +620,17 @@ UI tests:
 
 | Item | State |
 |---|---|
-| F1. Pure builder | Fully implemented (`chain.rs`, `O(n log n + k log n)` per call). There is no persistent cache between frames: the index is built on every `Tab`. |
+| F1. Pure builder | Fully implemented (`chain.rs`, `O(n log n + k log n)` per call). The index is built on the first Tab of a cycle; the candidate list is kept until the cycle resets. |
 | F2. Connection rules | Implemented: a shared end, corners with two lines, a smooth continuation at 3+, T junctions and middle crossings do not connect, arcs/polylines/circles, the limit. Duplicates are suppressed by coincident ends and directions. |
-| F3. Adapters | Plan: all the listed categories; section/elevation: detail lines; sketch: `SketchLine`; family: `RefLine` in 2D. Existing family reference planes are not joined into a chain (the existing cycling works). Project 3D: no. |
-| F4. Tab candidates | Implemented, separate from `Canvas.cycle`. Reset on a view change, the pointer/`under` set leaving, `Esc` or a selection. No more than 64 candidates. |
+| F3. Adapters | Plan: all the listed categories; section/elevation: detail lines, walls and runs; sketch: `SketchLine`; family: `RefLine` in 2D and 3D, `RefPlane` traces with a line under the pointer; 3D project: walls, grid lines, runs, separators; 3D sketch: its lines. |
+| F4. Tab candidates | Implemented, separate from `Canvas.cycle`. Reset on a view change, the pointer/`under` set leaving, `Esc` or a selection. No more than 64 candidates. Line chains and the non-linear elements beneath them are cycled together: if the nearest is a line its chain comes first; if the nearest is a door/window/group Tab steps to the next element and the hovered one closes the cycle; the chains follow the single candidates (ТЗ-017). |
 | F5. Highlight | Implemented: every line of the chain in the hover colour, selected lines stay in the accent colour; the status shows the number of lines and the hint. |
-| F6. Selection | Click/`Enter` select the whole chain; Ctrl adds, Shift removes; an ordinary click without Tab selects one line. No special double-click action on a chain was added. A right click does not specially capture the chain. |
+| F6. Selection | Click/`Enter` select the whole chain; Ctrl adds, Shift removes; an ordinary click without Tab selects one line. No special double-click action on a chain was added. A right click takes the chain before the menu opens. |
 | F7. Sketch and contours | Implemented for the current sketch's lines; `line_at` is kept for hover/single click. `Walls' Outline` takes part as ordinary sketch lines. |
-| F8. Family editor | `RefLine`: by 3D ends in plan/elevation; `RefPlane`: no chain, the old `planes_under` cycling; temporary guides do not take part. In the family's 3D view reference lines are not selectable by default, so no candidate is offered. |
-| F9. 3D | **Not implemented in stage 1.** The project's 3D (`orbit.rs`) and the family's 3D (`lit3d.rs`) do not offer chains; the 2D behaviour has not regressed. |
-| F10. Performance | The limits `CHAIN_MAX = 512` and 64 candidates are respected; the chain is computed through the index, without `O(n²)`. There is no persistent cache or a 10,000-line measurement in stage 1. |
-| F11. i18n, status, documentation | Strings go through `tf`/`t`, the status and hint exist, the documentation and catalogs are updated. Accessibility/egui focus are not captured: the Tab priorities in fields, dimensions, faces, curtain walls, framing and stairs are preserved. |
+| F8. Family editor | `RefLine`: by 3D ends in plan/elevation and in 3D; `RefPlane`: a chain with a line under the pointer, the old `planes_under` cycling otherwise; temporary guides do not take part. |
+| F9. 3D | Implemented: the project's 3D (`orbit.rs`), the family's 3D (`lit3d.rs`) and the 3D sketch. |
+| F10. Performance | The limits `CHAIN_MAX = 512` and 64 candidates are respected; the candidate list is kept in `Canvas.chain_candidates` and is not rebuilt on every Tab, the end index is built on the first Tab of the cycle. There is no 10,000-line measurement. |
+| F11. i18n, status, documentation | Strings go through `tf`/`t`, the status (category, type and id) and hint exist, the documentation and catalogs are updated. A right click on a chain takes it before the menu opens. Accessibility/egui focus are not captured: the Tab priorities in fields, dimensions, faces, curtain walls, framing and stairs are preserved. |
 
 ### 11.3. Acceptance scenarios S1–S18
 
@@ -646,8 +651,8 @@ UI tests:
 | S13. Esc | Implemented; a UI test is added. |
 | S14. A wall and a wall chain | Implemented for axes in plan; a UI test covers a rectangle of walls. While drawing, `Shift+Tab` still cycles the faces. |
 | S15. A grid line and a detail line | Categories are not mixed; a UI test checks that the chain does not join the grid line and the detail line. |
-| S16. The family editor's 3D | Not implemented: the family's 3D selection does not support reference lines, so no candidate is offered (a stated limitation). |
-| S17. A large sketch | The algorithm is not quadratic and the limits are respected; there is no persistent cache or a 10,000-line measurement in stage 1. |
+| S16. The family editor's 3D | Implemented: a `RefLine` chain in the family's 3D view, selected by Tab/click. |
+| S17. A large sketch | The algorithm is not quadratic and the limits are respected; the candidate list is cached for the cycle, with no separate index cache or 10,000-line measurement. |
 | S18. Selecting one line without Tab | Preserved: without an active highlight a click selects one line. A UI test for a single line is added. |
 
 ### 11.4. Tests and checks
@@ -655,7 +660,7 @@ UI tests:
 Added:
 
 - core unit tests in `crates/core/src/chain.rs`: 11 from §7, including an arc, the tolerance, the limit, determinism and deduplication;
-- UI tests in `crates/ui-egui/src/tests/chain.rs`: chain highlighting, click, `Esc`, the pointer leaving, a single line, a chain of walls, category separation, a sketch contour, family reference lines.
+- UI tests in `crates/ui-egui/src/tests/chain.rs`: chain highlighting, click, `Esc`, the pointer leaving, a single line, a chain of walls, category separation, a sketch contour, family reference lines, a chain cycled together with the element beneath it, Enter on the highlighted candidate, a wall chain in 3D, Ctrl/Shift, a right click and a hidden line.
 
 By the project rule the tests were **not run locally**; the test targets were checked for compilation (`cargo check --tests`), and the run is left to CI. The following passed locally:
 
@@ -667,10 +672,8 @@ cargo clippy --workspace -- -D warnings
 cargo i18n check
 ```
 
-### 11.5. What remains for stage 2
+### 11.5. What remains (optional)
 
-1. Chains in the project's 3D view (`orbit.rs`): walls, grid lines, runs, separators, by real 3D geometry; test 27.
-2. A reference-line chain in the family's 3D view, once 3D selection supports `Picked::Line`.
-3. `RefPlane` chains in the family editor on top of the existing plane cycling (the old cycling is currently preserved).
-4. A persistent end-index cache and a 10,000-line performance measurement (F10).
-5. Separate UI tests for Ctrl/Shift, hidden/locked lines and a right click on a chain.
+1. A 10,000-line performance measurement (F10); the candidate list is already cached for the cycle.
+2. Additional UI tests for the family 3D view and the 3D sketch; the project's 3D view is covered by `tab_in_3d_chains_the_walls`, and Ctrl/Shift, a right click and a hidden line have their own tests.
+3. A `RefPlane` chain when only planes are under the pointer stays the old `planes_under` cycling, which F8 allows; with a line under the pointer the chain works.
