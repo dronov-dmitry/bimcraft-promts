@@ -1,11 +1,12 @@
 # SPEC-074. GLES backend for Rune on Linux: enable it in the current tree and verify
 
-Status: **partially implemented** — GL is enabled and verified on the Fermi machine;
-measurements, the adapter policy and the CI tests are still ahead
+Status: **partially implemented** — GL is enabled and verified on the Fermi machine, the
+PR's CI is green, and the screen-unit zoom (Rune f9281c3) and the edge margin are done;
+measurements and the adapter policy are still ahead
 Date: 2026-12-08
 Project: BIMCraft; working copy `BIMCraft-074`, branch `tz-074`;
-commits `6a6328f` (GL) and `50e1fed` (smooth zoom, `Live` by default);
-PR https://github.com/IPedrax/BIMCraft/pull/771
+commits `6a6328f` (GL), `50e1fed` (smooth zoom, `Live`) and `0f2a031` (Rune f9281c3,
+`ScreenScale::ALL`, edge margin); PR https://github.com/IPedrax/BIMCraft/pull/771
 Related: `crates/ui-rune/Cargo.toml` (Rune — line 55, `[patch.crates-io]` —
 lines 70–79, `[features]` — 21–25, `[profile.release]` — 115),
 `crates/ui-rune/src/software.rs`, `crates/ui-rune/src/main.rs`,
@@ -33,7 +34,7 @@ Implementation: **variant A** was chosen — a Linux-only `wgpu` dependency with
 `cargo check` and the debug build via `scripts/debug.sh` passed. Tests were not run
 locally (the project rule); the PR's CI runs them. Measurements and the Vulkan
 policy are not done. Beyond the spec, the same branch also adds smooth wheel zoom
-and `Live` by default (`50e1fed`) — see section 11 and `ТЗ-075`.
+and `Live` by default (`50e1fed`), and `0f2a031` — see section 11.
 
 > **In short.**
 >
@@ -265,7 +266,7 @@ error (validation names the missing feature/limit): `WGPU_VALIDATION=1` (or
   and decide whether they are acceptable (R4).
 - Check `--software` and rollback.
 
-### Stage F. CI, documentation, decision — in progress (CI PR #771)
+### Stage F. CI, documentation, decision — CI green; measurements/`--software` remain
 
 - Make sure `rune-ui.yml` and `ci/measure-*` are green; `--software` gives the old
   numbers.
@@ -363,7 +364,8 @@ Open questions:
   full `paint::lit`, a background worker. The `Live` camera is already on by
   default separately (see 11), but the O(N) passes remain.
 - Rune's vector live zoom (non-scaling strokes, screen-sized text, content beyond
-  the frame) — `ТЗ-075`; not implemented in this task.
+  the frame): implemented in `0f2a031` through upstream PR #4643 (`f9281c3`) and
+  `paint::base_margin`; what remains is tiling for content beyond the margin.
 - Switching to another renderer, rewriting Rune, patching Rune upstream (only an
   issue/proposal, if needed).
 - Windows/ANGLE and macOS/Metal; DX12/WARP are untouched.
@@ -399,13 +401,20 @@ If the renderer does not run on GL, stages B–D shrink to recording the error:
 - [ ] The default behaviour on a Vulkan machine was not checked.
 - [ ] Before/after measurements (move, wheel, pan, start, memory) were not taken.
 - [x] `cargo fmt --check` and `cargo check --locked` are clean; the debug build via
-      `scripts/debug.sh` passed. `clippy` and tests are in CI PR #771; they were not
-      run locally.
+      `scripts/debug.sh` passed. `clippy` and tests are in CI PR #771: **Rune UI**
+      (Linux/Windows/macOS) and the main CI (Linux/Windows/macOS) passed; they were
+      not run locally.
 - [x] `docs/areas/rune-ui.md` and `crates/ui-rune/CLAUDE.md` are updated.
 - [x] The decision (variant A, GL for Linux) is recorded in the PR and the docs.
+- [x] Rune is bumped to `f9281c3` (PR #4643), `x11`/`wayland-csd-frame` are added;
+      `plan-world` uses `live_scale_screen(ScreenScale::ALL)`; the base has a 0.5
+      margin and is pinned at `(-m,-m)` in `Live` (`0f2a031`).
+- [x] Debug check on Fermi: zooming out keeps label/dimension text sizes and stroke
+      widths, and the plan stays whole within the margin.
+- [ ] Release measurements of wheel/pan and of the 4× margin on the dense plan.
 - [x] The model, `.bimc`, `settings.json`, commands and export are unchanged.
 
-## 11. State on 2026-12-08
+## 11. State on 2026-12-08/09
 
 Done in `BIMCraft-074`, branch `tz-074`:
 
@@ -419,9 +428,17 @@ Done in `BIMCraft-074`, branch `tz-074`:
   comes after `SETTLE`. `Live` is now the default, `BIMCRAFT_RUNE_CAMERA=exact`
   rolls back. This is beyond the original spec: without it, zoom on Linux stayed
   jerky.
+- **`0f2a031` — Rune f9281c3 and the screen-unit zoom.** The pin is bumped (PR
+  #4643): `live_scale_screen(..., ScreenScale::ALL)` on `plan-world`; strokes,
+  borders, dashes and text stay in screen units at rest and while moving; the base
+  is drawn with `paint::base_margin` (0.5) and pinned at `(-m,-m)` in `Live`.
+  Debug check on Fermi: zooming out keeps label/dimension sizes and stroke widths,
+  and the plan stays whole within the margin; release measurements are pending.
 - **PR:** https://github.com/IPedrax/BIMCraft/pull/771 (fork
-  `dronov-dmitry/BIMCraft`, base `IPedrax/BIMCraft:main`). CI is running; tests
-  were not run locally under the project rule.
+  `dronov-dmitry/BIMCraft`, base `IPedrax/BIMCraft:main`). **Rune UI** (fmt/clippy/
+  tests) and the main CI passed on Linux/Windows/macOS for `6a6328f`/`50e1fed`;
+  `0f2a031` is local and not pushed to the PR yet. Tests were not run locally under
+  the project rule.
 
 Not done:
 
@@ -431,12 +448,12 @@ Not done:
 - The full visual smoke and `--software` after the change.
 - Licences/NOTICE for the new transitive crates on the GL path and the binary size.
 
-A known limitation found during verification: Rune's `Live` zoom scales widths and
-text and freezes the last frame; content beyond the edge of the view appears only
-with the exact redraw. That is a Rune limitation, not GL; the request for a vector
-live zoom (non-scaling strokes, screen-sized text, content beyond the frame) is
-written in `ТЗ-075`, and once it exists BIMCraft will stop clipping the base layer
-to the canvas (section 5 of `ТЗ-075`).
+The limitation found during verification is lifted within the margin: since
+2026-12-09 the `Live` zoom uses screen-unit strokes/text (`ScreenScale::ALL`) and a
+base drawn with a 25% margin, so in that range there is neither a width change nor a
+content pop. Beyond the margin (a deep zoom-out or a long pan) content still appears
+only with the exact redraw; tiles are the next step. Release measurements and the
+cost of the 4× layer are not taken yet.
 
 ## Appendix A. Exact edit and commands
 
