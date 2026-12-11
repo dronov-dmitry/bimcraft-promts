@@ -279,13 +279,13 @@ A script's answer may carry the next step:
 - The next call uses the same `row` and form fields plus the keys from `next` (for example `cursor`).
 - The script decides what the cursor means (an element number, an offset, the id of the last processed one). The host
   does not interpret it.
-- If there is no `next`, the work is done. If there is, the panel in "Run all" mode starts the next batch.
+- If there is no `next`, the work is done. If there is, the panel starts the next batch itself (see C3).
 - How the plugin combines the form values and `next` is in SPEC-078.2.
 
 ### C3. Automatic batch run
 
-- The panel has a **Run all batches** mode (a checkbox or a button): after a successful batch it starts the next one
-  itself, one batch per frame (not in a loop inside a frame), so the window redraws and progress/cancel work.
+- There is no separate **Run all batches** mode: when an answer carries `next`, the panel starts the next batch itself,
+  one batch per frame (not in a loop inside a frame), so the window redraws and progress/cancel work.
 - The user can stop it: Cancel sets the flag; between batches the panel sees it and does not start the next one.
 - Stop on error: a batch fails — the automatic run turns off, the error is shown, committed batches stay.
 - Counter: "batch 37, 1234 / 10000" in the caption; the bar's fraction comes only from `@progress`, the batch counter
@@ -351,7 +351,7 @@ Consequences to write in the documentation:
 2. B4 (core method) + test.
 3. B3/B2 (progress and cancellation in the host) + tests for the marker and cancellation.
 4. B5 (UI: worker, bar, Cancel).
-5. Part C (cursor `next`, automatic run, report collection, undo per batches).
+5. Part C (cursor `next`, automatic run, the row's first action, report collection, undo per batches).
 6. Host documentation: `docs/areas/plugins.md` — the one budget, background calls, progress, batches, the 30-minute
    guard, cancellation and crash-resume limitations.
 
@@ -396,3 +396,77 @@ Consequences to write in the documentation:
   separate task).
 - One undo step per run: Undo rolls all work back at once. "One step per batch" is a separate mode, off by default;
   in it, on hundreds of batches, older steps fall out by `UNDO_LIMIT` (200).
+
+## 10. Host changes as implemented (code check)
+
+Commit `469656a` on PR #802. This is what was actually done, including deviations from the original text.
+
+### 10.1. Budget and `state.json`
+
+- `crates/plugin/src/runtime.rs`: `DEFAULT_FUEL = 500_000_000`, `DEFAULT_COMMANDS = 5_000`,
+  `Limits::DEFAULT { fuel, commands, profile: "default" }`. `FUEL`, `MAX_COMMANDS`, `WALL`, `Limits::STANDARD`,
+  `Limits::EXTENDED` and `Limits::named` are gone; there is no wall-clock check.
+- `host_info().limits` returns `{"profile":"default","fuel":500000000,"commands":5000,"batch_seconds":1800}`.
+- `crates/plugin/src/lib.rs`: `LimitProfile`, `LIMITS_ENV`, `limit_profile` and `set_limit_profile` are gone; command
+  registration passes `runtime::Limits::DEFAULT`. The old `"limits"` field in `state.json` is read as `Option<Value>`
+  (`_limits`) and **is not written back**; an old file loads without an error and ignores the value.
+- `crates/ui-egui/src/plugins.rs`: the profile switch, `profile` in `PluginView`/`ViewFacts` and the Extended warning
+  are removed.
+
+### 10.2. Batch hang guard
+
+- `runtime::MAX_BATCH = 30 min`; `HostState.started`; checks in `host_execute` (before and after a command),
+  `host_log`, `host_info`, `host_settings`, `host_scripts_list`, `host_scripts_read`, and after the call returns.
+- Error: `the batch took more than 30 min and was stopped before/after a command`; the usual `it stopped at …` names
+  the last command. The current batch rolls back, earlier ones stay. A user's Cancel has the reason `cancelled`; a
+  timeout has its own text.
+- The UI worker also calls `cancel_with` at the 30th minute; if a command does not check `Session::progress`, the host
+  notices the overrun after it returns and rolls back only the current batch.
+
+### 10.3. Progress and cancellation
+
+- `crates/core/src/progress.rs`: `reported(done,total,stage)`, `counts()`, `label()`, `cancel_with(why)`, `why()`;
+  `check()` returns the reason. `stage`/`done`/`total` stay for core commands.
+- `crates/plugin/src/runtime.rs`: `Call.progress` and `HostState.progress`; `host_log` parses
+  `@progress <done>/<total>[ <stage>]` (up to 80 characters, no control characters), updates `Progress` and keeps the
+  line out of the log/trace; an invalid line is ordinary. `progress_line` has a unit test.
+- `Plugins::register` passes `session.progress` into `Call`; `host_execute`/`host_log`/`host_info`/`host_settings`/
+  `host_scripts_*` check cancellation and return the reason.
+- Cancellation does not interrupt a pure computational loop: only fuel (500 M) stops it.
+
+### 10.4. Core: accepting a background result
+
+- `Session::accept_background(worker, label)` (`crates/core/src/engine.rs`): a replaced project (`resets > 0`) is
+  taken whole with no new step; otherwise a changed model adds exactly one step with `before = self.model`,
+  `after = worker.model`, `redo` cleared, `before.derived.forget()` called; `saved`/`verified`/`path` and
+  phase/option follow the worker. An unchanged model leaves the history alone.
+- Test `a_background_batch_is_one_undo_step_and_a_redo_brings_it_back`: one Undo/Redo; an empty batch adds no step.
+
+### 10.5. UI: worker, bar, batches
+
+- `crates/ui-egui/src/plugin_panels.rs`: `PanelJob` and `spawn_job`; the call runs on a `plugin-call` thread:
+  `Session::new()` + `reset_shared`, `progress`, `plugins.register`, `session.execute`; the answer and the session come
+  back through `mpsc`. One job at a time.
+- `start_panel_call`, `run_panel_action` and `run_panel_row` start the worker; `poll_plugin_job` reads the answer every
+  frame, accepts it through `accept_background`, merges the steps with `merge_steps`, and renames the final one to
+  `<step> (all batches)`.
+- The panel shows a `ProgressBar` from `done/total`, the stage, elapsed time, the batch number and `Cancel`. There is
+  no separate Run all checkbox: when an answer carries `next`, the next batch starts by itself, one batch per frame;
+  `next` keys are added to the next batch's parameters.
+- The first action of a list row (`actions[0]`, Run for Scripts) is drawn **on the row itself, at the right**, not
+  hidden under the disclosure; the others (`actions[1..]`, Check in debug) open with the row under the fields. A field
+  that cannot be read opens the row with the error. The answer schema does not change.
+- Batch reports are collected in `PanelJob.report` (Markdown if at least one was Markdown) and opened once at the
+  end; intermediate report windows do not open.
+- `panel_catalog` (on_open/Refresh) stays synchronous; action and row buttons are background.
+- `Plugin`/`Plugins` derive `Clone`, so the worker can register commands from a snapshot of the plugins.
+
+### 10.6. Tests and checks
+
+- Limit tests updated (`small_limits` for hangs, `DEFAULT` in `info`, profile tests removed), plus
+  `a_progress_line_is_read_and_held_to_its_numbers` and the `accept_background` test.
+- `cargo check --workspace --tests`, `cargo fmt`, `cargo clippy -p bimcraft-plugin -p bimcraft-plugin-sdk
+  -p bimcraft-core -- -D warnings` pass. `cargo clippy -p bimcraft-ui-egui` reports only the two pre-existing warnings
+  in `crates/ui-egui/src/editor/modify.rs`.
+- Tests and `cargo build` were not run, per the task rules; CI — PR #802.
+- The plugin part (`budget()`/`@progress`/README/0.9.0) is in SPEC-078.2; the host does not contain it.
