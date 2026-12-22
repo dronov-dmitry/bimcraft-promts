@@ -209,3 +209,28 @@ Manual verification (if there is a GUI): open a project with several families (c
 - `BimApp::edit_family` already accounts for family tabs, reopening, `doc_of_family`, `open_family_document`, the adaptive `source`/`picked` for `Replay Instance`; `family_save`/`family {name, save}` already define the file format and the locality of the write.
 - The items must not be turned into core commands or write to the model on simply opening the editor/saving the file; `Load into Project` remains the only way to transfer editor edits into the project, and saving from the Project Browser does not touch Family Editor drafts.
 - Checks after implementation: `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo clippy -p bimcraft-core -p bimcraft-ui-egui -- -D warnings` (without `--all-targets`); tests are not run if the user's/project's rules restrict that — then state it in the report; `cargo i18n check` is not run if the alias requires `cargo run` — refer to catalog verification by script.
+
+## 9. Addition of 2026-12-22: all families inside their categories
+
+In the Families tree of the Project Browser, families from `Model::families` must not go as separate top-level rows: each family has `Family::category`, and it must be displayed inside its category group. This concerns **absolutely all** `Model::families` entries of the project.
+
+### 9.1. Requirement
+
+1. Each `Model::families` family is shown as a nested node inside its category group:
+   - hosted families `Category::Door` and `Category::Window` — in the same `Doors` and `Windows` groups where the system types of these categories are listed (system types stay leaves, families are nodes with their types and the `Edit Family` / `Save Family As…` / `Rename` / `Delete Family` menu);
+   - `Category::Annotation` — in the `Generic Annotation` group (as before);
+   - the other categories (`Furniture`, `Casework`, `Plumbing`, `Drain`, `PipeFitting`, `PipeAccessory`, `Equipment`, `Outlet`, `Switch`, `AirTerminal`, `Earthing`, `InspectionBox`, `Lighting`, `Generic`, `DataOutlet`, `VoiceOutlet`, `PatchPanel`, `Rack`, `Planting`, `Site`, `TitleBlock`, `Profile`) — separate category groups with names taken from the existing category labels (`lang::category` / existing msgids); empty groups without a single type or family are not shown;
+   - `TitleBlock` and `Profile` also do not go as top-level rows but fall into their `Title Blocks` and `Profiles` groups.
+2. All category groups (system and family ones) go in the Families tree as one flat group, sorted by name case-insensitively; inside a group families are sorted by name the same way. On the `All` tab the tree stays under the expandable `Families` node.
+3. Search, `Expand All` / `Collapse All`, `reveal_family` (scrolling to and highlighting a loaded family) keep working with the new nesting: the path to a family expands both its category group and the family, and highlights the family row.
+4. Right click and menu items on a family row (`Edit Family`, `Save Family As…`, `Rename`, `Delete Family`) and on system type/category rows do not change, except for their new position inside the category; `Delete Family` still refuses for a family in use, `Delete Type`/`Select All Instances` work on types.
+5. No new msgids are added if the existing category labels are used (`Generic Annotation`, `Profiles`, `lang::category`). When changing `browser.rs`, recount the `#:` references in `translations/ui/bimcraft-ui.pot` and all `*.po`.
+
+### 9.2. Acceptance criteria of the addition
+
+- In a project with component/annotation/hosted families, on the Families tab no family from `Model::families` is a top-level row: all of them are inside their category groups.
+- In the `Windows` group, next to the system types, all hosted window families of the project are displayed (`Casement Window`, `Fixed Window`, `Sliding Window`, etc.) with their types; in the `Doors` group — all hosted door families (`Single Door`, etc.); their rows have `Edit Family` and `Save Family As…`.
+- The `Table`, `Chair` and other families are inside `Furniture`; `WC`, `Washbasin` inside `Plumbing Fixtures`; `Base Cabinet`, `Wardrobe` inside `Casework`; `Tag` inside `Generic Annotation`; `TitleBlock`/`Profile` in `Title Blocks`/`Profiles`.
+- Search finds a family and its category; expanding a category (clicking its header) shows the families and their types; `Expand All`/`Collapse All` work for category groups too.
+- The existing Families tree tests and the new `Edit Family`/`Save Family As…` tests are updated for the category group and stay green.
+- `docs/areas/desktop.md` and `docs/areas/families.md` are updated (a description of grouping families by category).
